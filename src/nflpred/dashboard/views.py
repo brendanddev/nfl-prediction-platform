@@ -6,11 +6,17 @@ import numpy as np
 import polars as pl
 
 from nflpred.config import GAP_FLAG, PROCESSED, RAW
-from nflpred.data.nflverse import load_quarterbacks, read_manifest
+from nflpred.data.nflverse import (
+    load_injuries,
+    load_pbp,
+    load_quarterback_depth,
+    load_quarterbacks,
+    read_manifest,
+)
 from nflpred.evaluation import metrics
 from nflpred.features.strength import METRICS
 from nflpred.models.baselines import market_probability
-from nflpred.predict import ledger
+from nflpred.predict import ledger, starter_check
 
 # Pass EPA and pass success largely measure one thing, so their pushes are shown as one factor.
 FACTORS = {
@@ -102,6 +108,16 @@ def this_week(now: datetime) -> list[dict]:
     grades = {g["prediction_id"]: g for g in ledger.read(ledger.GRADES)}
     names = dict(load_quarterbacks().select("gsis_id", "display_name").iter_rows())
     chosen = {(r["game_id"], r["model"]): r for r in ledger.official(rows, kickoffs)}
+    # Started games are final, so only upcoming ones are checked.
+    starters = [
+        (r[f"{s}_team"], r[f"{s}_qb_id"], r[f"{s}_qb_source"])
+        for (game_id, model), r in chosen.items()
+        if model == "logistic" and kickoffs[game_id] > now
+        for s in ("home", "away")
+    ]
+    doubts = starter_check.check(
+        starters, *newest, load_pbp(), load_quarterback_depth(), load_injuries(), names
+    )
     out = []
     for (game_id, model), r in chosen.items():
         if model != "logistic":
@@ -120,6 +136,9 @@ def this_week(now: datetime) -> list[dict]:
             "flagged": gap is not None and abs(gap) > GAP_FLAG,
             "p_elo": elo["p_home"] if elo else None,
             "factors": factors(r["contributions"]),
+            "starter_doubts": {
+                s: doubts[r[f"{s}_team"]] for s in ("away", "home") if r[f"{s}_team"] in doubts
+            },
             "line": market_line(r, current.get(game_id), published, locked),
             "grade": grades.get(r["id"]),
         })  # fmt: skip
@@ -220,6 +239,6 @@ def team_ratings() -> pl.DataFrame | None:
 
 def sources() -> list[dict]:
     """Manifest entries, with the play-by-play seasons kept separate."""
-    order = {"schedules": 0, "injuries": 1}
+    order = {"schedules": 0, "injuries": 1, "depth_qb": 2}
     items = sorted(read_manifest().items(), key=lambda kv: kv[0], reverse=True)
-    return [{"dataset": k, **v} for k, v in sorted(items, key=lambda kv: order.get(kv[0], 2))]
+    return [{"dataset": k, **v} for k, v in sorted(items, key=lambda kv: order.get(kv[0], 3))]

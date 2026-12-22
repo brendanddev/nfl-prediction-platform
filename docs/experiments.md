@@ -30,5 +30,31 @@ alone. Decay, prior weight and carry-over were the current model's values, so no
 
 Brier 0.2194 to 0.2196, accuracy 64.75% to 64.70%.
 
+These numbers predate the starter correction below. Rerun after it: current 0.6286, new 0.6290,
+the same +0.0004 change, interval, 4 of 7 seasons and decision.
+
 Check: 58 listed starters since 2015 never took a dropback (33 of them in 2024). Replacing them
 with whoever took the first dropback gives the same overall change (+0.0004) and decision.
+
+## Data correction: starters who never played (2026-12-22, model version 1.1)
+
+Not a feature trial. The schedule lists the wrong starting quarterback for 58 team-games since
+2015: 4 in 2022, 33 in 2024, 7 in 2025 and 14 so far in 2026. For finished games where the listed
+starter took no dropback, `src/nflpred/data/starters.py` now uses the quarterback who took the
+team's first one. Snap counts agree with all 58 replacements. The downloaded file is left as is;
+the fix is applied when games are loaded. 2025 was corrected but not scored.
+
+It was made because the data was wrong, not to improve the score, so the keep rule does not apply.
+
+| Logistic model, 2018-2024 | Before | After |
+|---|---|---|
+| Log loss | 0.6283 | 0.6286 |
+| Brier | 0.2194 | 0.2195 |
+| Accuracy | 64.8% | 64.8% |
+| Calibration error | 0.029 | 0.031 |
+| Log loss minus market | +0.0191 | +0.0194 |
+
+Log loss by season: 2022 0.6262 to 0.6281, 2023 0.6424 to 0.6423, 2024 0.6070 to 0.6072. Earlier
+seasons, Elo and the market do not change.
+
+As before, the backtest assumes the starter was known before kickoff.

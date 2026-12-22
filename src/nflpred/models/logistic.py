@@ -11,7 +11,8 @@ FIRST_TRAINING_SEASON = 2016  # 2015 has no prior season behind its ratings
 
 
 class Logistic:
-    version, track = "1", "football_only"
+    # 1.1: same inputs as 1, with wrong starters of finished games corrected.
+    version, track = "1.1", "football_only"
 
     def __init__(self, columns: list[str] = FOOTBALL_COLUMNS, name: str = "logistic"):
         self.columns, self.name = columns, name

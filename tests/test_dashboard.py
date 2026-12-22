@@ -41,6 +41,7 @@ def saved(league, monkeypatch, tmp_path):
     walkforward.run(build(games, plays), models, [2018]).write_parquet(
         tmp_path / "backtest.parquet"
     )
+    plays.write_parquet(tmp_path / "pbp_2018.parquet")
     weekly.predict(games, plays, manifest(tmp_path, PUBLISHED), nflverse.load_quarterbacks())
     return tmp_path
 
@@ -90,6 +91,28 @@ def test_id_stored_as_a_name_is_displayed_as_the_name(saved):
                   "last_season": [2018]}).write_parquet(saved / "quarterbacks.parquet")  # fmt: skip
     assert {g["home_qb_name"] for g in views.this_week(NOW)} == {"Real Name"}
     assert path.read_text() == stored
+
+
+def test_starter_doubt_is_shown_without_changing_the_prediction(saved, monkeypatch):
+    path = saved / ledger.LEDGER
+    stored = path.read_text()
+    game = views.this_week(NOW)[0]
+    pl.DataFrame({
+        "season": [2018], "week": [8], "team": [game["home_team"]],
+        "gsis_id": [game["home_qb_id"]], "report_status": ["Out"],
+    }).write_parquet(saved / "injuries.parquet")  # fmt: skip
+    after = views.this_week(NOW)[0]
+    assert "Out on the week 8 injury report" in after["starter_doubts"]["home"]
+    assert (after["home_qb_id"], after["p_home"]) == (game["home_qb_id"], game["p_home"])
+    this_week = views.this_week
+    with monkeypatch.context() as m:
+        m.setattr(views, "this_week", lambda now: this_week(NOW))  # the page uses today's date
+        at = AppTest.from_string("from nflpred.dashboard import app\napp.page_week()").run()
+    assert not at.exception
+    assert any("may be wrong" in m.value and "Out on" in m.value for m in at.markdown)
+    assert path.read_text() == stored
+    # Once the game has started there is nothing left to check.
+    assert not views.this_week(NOW + timedelta(days=9))[0]["starter_doubts"]
 
 
 def test_unrecorded_publish_time_is_not_replaced_by_the_fetch_time():

@@ -109,14 +109,23 @@ def page_week() -> None:
         "least that old."
     )
 
-    only = st.toggle("Show flagged games only")
-    for g in flagged if only else games:
+    doubtful = [g for g in games if g["starter_doubts"]]
+    if doubtful:
+        st.caption(f"**Starters to check: {len(doubtful)} games.** Nothing is changed for you. If "
+                   "a starter is wrong, run `nflpred override-qb TEAM \"Name\"`, then `predict`. "
+                   "The check uses the last data fetched.")  # fmt: skip
+
+    show = st.segmented_control("Show", ["All games", "Model likely wrong", "Check starter"],
+                                default="All games", required=True)  # fmt: skip
+    for g in {"Model likely wrong": flagged, "Check starter": doubtful}.get(show, games):
         with st.container(border=True):
             head, model, market, gap = st.columns([4, 1.3, 1.3, 1.3])
             home, away = g["home_team"], g["away_team"]
             title = f"**{away} @ {home}**"
             if g["flagged"]:
                 title += "  :orange-badge[⚠ Model likely wrong]"
+            if g["starter_doubts"]:
+                title += "  :red-badge[⚠ Check starter]"
             if g["locked"]:
                 title += "  :gray-badge[Final prediction]"
             head.markdown(title)
@@ -131,6 +140,11 @@ def page_week() -> None:
                 f"Market, {home}", "none" if g["p_market"] is None else f"{g['p_market']:.0%}"
             )
             gap.metric("Gap, points", "-" if g["gap"] is None else f"{g['gap'] * 100:+.1f}")
+            for side, reasons in g["starter_doubts"].items():
+                st.markdown(
+                    f"⚠ **{g[f'{side}_team']} starter {g[f'{side}_qb_name']} may be wrong:** "
+                    + "; ".join(reasons)
+                )
             pick = home if g["p_home"] >= 0.5 else away
             pushes = "; ".join(
                 f"{name} → {home if push > 0 else away} ({abs(push):.2f})"
@@ -365,7 +379,7 @@ def page_sources() -> None:
             "Last fetched": [stamp(e["fetched_at"]) for e in entries],
             "Fetched ago": [views.age(e["fetched_at"], now) for e in entries],
             "Rows": [e["rows"] for e in entries],
-            "Latest week": [f"{e['latest_season']} wk {e['latest_week']}" for e in entries],
+            "Latest week": [f"{e['latest_season']} wk {e['latest_week'] or '-'}" for e in entries],
             "Warnings": [len(e["warnings"]) for e in entries],
         }),
         hide_index=True,

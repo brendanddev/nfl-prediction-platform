@@ -10,7 +10,7 @@ import polars as pl
 from nflreadpy.config import update_config
 
 from nflpred.config import FIRST_SEASON, RAW, SNAPSHOTS
-from nflpred.data import validate
+from nflpred.data import starters, validate
 
 update_config(cache_mode="off", verbose=False)  # we keep our own cache with fetch times
 
@@ -122,9 +122,20 @@ def ingest(force: bool = False) -> dict:
 
     # Current injury files carry no modification time, so keep what we saw and when.
     injuries = nfl.load_injuries(current)
+    injuries.write_parquet(RAW / "injuries.parquet")
     save_snapshot(injuries, f"injuries_{current}")
     entries["injuries"] = _entry(
         injuries, "nflverse load_injuries (kept in data/snapshots)", published_at(injuries), []
+    )
+
+    charts = nfl.load_depth_charts(current)
+    depth = latest_quarterback_depth(charts)
+    depth.write_parquet(RAW / "depth_qb.parquet")
+    entries["depth_qb"] = _entry(
+        depth.with_columns(season=pl.lit(current), week=pl.lit(None, pl.Int32)),
+        "nflverse load_depth_charts, newest quarterback listing per team",
+        published_at(charts),
+        [],
     )
 
     quarterbacks = (
@@ -140,8 +151,44 @@ def ingest(force: bool = False) -> dict:
     return entries
 
 
+def latest_quarterback_depth(charts: pl.DataFrame) -> pl.DataFrame:
+    """Each team's newest quarterback order: team, gsis_id, rank, seen."""
+    return (
+        charts.filter((pl.col("pos_abb") == "QB") & pl.col("gsis_id").is_not_null())
+        .with_columns(
+            pl.col("team").replace(RELOCATED),
+            pl.col("dt")
+            .str.to_datetime("%Y-%m-%dT%H:%M:%SZ")
+            .dt.replace_time_zone("UTC")
+            .alias("seen"),
+        )
+        .filter(pl.col("seen") == pl.col("seen").max().over("team"))
+        .select("team", "gsis_id", pl.col("pos_rank").alias("rank"), "seen")
+        .sort("team", "rank")
+    )
+
+
 def load_games() -> pl.DataFrame:
-    return pl.read_parquet(RAW / "schedules.parquet")
+    """The schedule, with wrong starters of finished games corrected from play-by-play."""
+    names = dict(load_quarterbacks().select("gsis_id", "display_name").iter_rows())
+    return starters.correct_finished(pl.read_parquet(RAW / "schedules.parquet"), load_pbp(), names)
+
+
+def load_injuries() -> pl.DataFrame:
+    """The current season's injury reports, as last fetched."""
+    path = RAW / "injuries.parquet"
+    if path.exists():
+        return pl.read_parquet(path)
+    schema = {"season": pl.Int32, "week": pl.Int32, "team": pl.String}
+    return pl.DataFrame(schema=schema | {"gsis_id": pl.String, "report_status": pl.String})
+
+
+def load_quarterback_depth() -> pl.DataFrame:
+    path = RAW / "depth_qb.parquet"
+    if path.exists():
+        return pl.read_parquet(path)
+    schema = {"team": pl.String, "gsis_id": pl.String, "rank": pl.Int32}
+    return pl.DataFrame(schema=schema | {"seen": pl.Datetime("us", "UTC")})
 
 
 def load_quarterbacks() -> pl.DataFrame:

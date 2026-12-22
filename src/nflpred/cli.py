@@ -14,7 +14,9 @@ from nflpred.data import nflverse
 
 def cmd_ingest(args: argparse.Namespace) -> None:
     for name, e in nflverse.ingest(force=args.force).items():
-        print(f"{name:<10} {e['rows']:>6} rows  to {e['latest_season']} wk {e['latest_week']}")
+        print(
+            f"{name:<10} {e['rows']:>6} rows  to {e['latest_season']} wk {e['latest_week'] or '-'}"
+        )
         for w in e["warnings"]:
             print(f"  warning: {w}")
 
@@ -79,15 +81,16 @@ def cmd_backtest(args: argparse.Namespace) -> None:
 
 
 def cmd_predict(args: argparse.Namespace) -> None:
-    from nflpred.predict.weekly import predict
+    from nflpred.predict import starter_check
+    from nflpred.predict.weekly import known_quarterbacks, predict
 
     entries = nflverse.ingest()  # always refresh, so the line and kickoff are current
-    rows, added, warnings = predict(
+    games, plays, roster = (
         nflverse.load_games(),
         nflverse.load_pbp(),
-        entries["schedules"],
         nflverse.load_quarterbacks(),
     )
+    rows, added, warnings = predict(games, plays, entries["schedules"], roster)
     for w in warnings:
         print(f"warning: {w}")
     if not rows:
@@ -104,6 +107,22 @@ def cmd_predict(args: argparse.Namespace) -> None:
         )
         print(f"{r['away_team'] + ' @ ' + r['home_team']:<12}{r['p_home']:>9.1%}{shown}"
               f"{elo[r['game_id']]:>7.1%}  {qbs}")  # fmt: skip
+    names = known_quarterbacks(games, roster)
+    used = {
+        r[f"{s}_team"]: (r[f"{s}_qb_id"], r[f"{s}_qb_source"], r[f"{s}_qb_name"])
+        for r in rows
+        for s in ("home", "away")
+    }
+    doubts = starter_check.check(
+        [(team, qb, source) for team, (qb, source, _) in used.items()],
+        rows[0]["season"], rows[0]["week"],
+        plays, nflverse.load_quarterback_depth(), nflverse.load_injuries(), names,
+    )  # fmt: skip
+    if doubts:
+        print("\nSTARTERS TO CHECK (nothing was changed)")
+        for team, reasons in sorted(doubts.items()):
+            print(f"  {team:<4}{used[team][2]}: {'; '.join(reasons)}")
+        print('  If one is wrong: nflpred override-qb TEAM "Name", then predict again')
     print(f"\n{len(added)} row(s) added to the ledger, {len(rows) - len(added)} unchanged")
 
 
