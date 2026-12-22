@@ -7,6 +7,7 @@ from nflpred.evaluation import metrics
 from nflpred.features.build import FOOTBALL_COLUMNS, build
 from nflpred.models.baselines import Market
 from nflpred.models.logistic import Logistic
+from nflpred.models.margin import Margin
 
 
 def test_market_removes_the_vig():
@@ -17,10 +18,24 @@ def test_market_removes_the_vig():
     assert np.isnan(p[2])
 
 
-def test_equal_teams_on_neutral_field_are_even(league):
-    model = Logistic().fit(build(*league))
+@pytest.mark.parametrize("kind", [Logistic, Margin])
+def test_equal_teams_on_neutral_field_are_even(league, kind):
+    model = kind().fit(build(*league))
     even = pl.DataFrame({c: [0.0] for c in FOOTBALL_COLUMNS})
     assert model.predict_proba(even)[0] == pytest.approx(0.5)
+
+
+def test_margin_converts_with_the_spread_of_its_own_misses(league):
+    features = build(*league)
+    model = Margin().fit(features)
+    done = features.filter(pl.col("result").is_not_null())
+    misses = done["result"].to_numpy() - model.predict_margin(done)
+    assert model.sigma == pytest.approx(misses.std(), rel=0.2)
+    game = features.head(1)
+    model.sigma = abs(model.predict_margin(game)[0])  # so this prediction is one sigma from even
+    p = model.predict_proba(game)[0]
+    assert max(p, 1 - p) == pytest.approx(0.8413, abs=1e-4)
+    assert (p > 0.5) == (model.predict_margin(game)[0] > 0)
 
 
 def test_contributions_sum_to_the_prediction(league):

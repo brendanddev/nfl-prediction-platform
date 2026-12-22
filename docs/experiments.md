@@ -1,6 +1,6 @@
 # Feature experiments
 
-Each feature is tried alone against the current model: walk-forward log loss, 2018-2024, ties
+Each feature or model is tried alone against the current model: walk-forward log loss, 2018-2024, ties
 excluded. 2025 is held out and never scored here. The rule, set before the first result: keep a
 feature only if it is better in at least 5 of 7 seasons **and** the 95% bootstrap interval of the
 overall change is below zero.
@@ -10,6 +10,7 @@ overall change is below zero.
 | 2026-12-22 | Opponent-adjusted EPA (ridge) | +0.0004 | -0.0017 to +0.0024 | 4 of 7 | Rejected |
 | 2026-12-22 | QB rating with shrinkage (EPA and CPOE) | +0.0008 | -0.0001 to +0.0018 | 1 of 7 | Rejected |
 | 2026-12-22 | Injuries weighted by snap share | -0.0003 | -0.0024 to +0.0019 | 4 of 7 | Rejected |
+| 2026-12-22 | Margin model (ridge, same inputs) | -0.0028 | -0.0058 to +0.0001 | 4 of 7 | Rejected |
 
 ## Opponent-adjusted EPA (ridge)
 
@@ -126,3 +127,39 @@ came before kickoff, using a file published after the season, in which "Out" is 
 common than the 2018-2024 average. 2025 reports were not used or scored here. Live, timing can only
 be shown by our own snapshots, and game statuses appear a day or two before kickoff, so an early-week
 prediction would not have them.
+
+## Margin model (ridge, same inputs)
+
+`uv run nflpred experiment margin`, code in `src/nflpred/models/margin.py`. Compared with model 1.1.
+
+The logistic model was replaced by a ridge regression on the home margin, with the same 13 inputs,
+the same training seasons and no intercept. All settings were fixed before scoring, and only this
+version was tried.
+
+- Conversion: P(home win) = Phi(predicted margin / sigma). Sigma is the residual standard deviation
+  on the training games, refit every week, so it uses only games before the predicted week. It was
+  12.7 points for the start of 2018 and 13.0 for the start of 2024.
+- Penalty: 28.9, which is the logistic model's 10 converted to the margin scale.
+- Margins are not capped, and ties train as zero.
+
+| Season | Games | Market | Current | New | Change |
+|---|---|---|---|---|---|
+| 2018 | 265 | 0.6135 | 0.6117 | 0.6118 | +0.0000 |
+| 2019 | 266 | 0.6163 | 0.6513 | 0.6372 | -0.0141 |
+| 2020 | 268 | 0.5900 | 0.6131 | 0.6114 | -0.0017 |
+| 2021 | 284 | 0.6232 | 0.6460 | 0.6399 | -0.0061 |
+| 2022 | 282 | 0.6050 | 0.6281 | 0.6306 | +0.0025 |
+| 2023 | 285 | 0.6270 | 0.6423 | 0.6397 | -0.0026 |
+| 2024 | 285 | 0.5892 | 0.6072 | 0.6089 | +0.0016 |
+| All | 1935 | 0.6092 | 0.6286 | 0.6258 | -0.0028 |
+
+Brier 0.2195 to 0.2182, accuracy 64.75% to 65.68%.
+
+The closest trial so far, but it misses both parts of the rule. About 70% of the gain comes from
+2019; over the other six seasons the change is about -0.001. Its probabilities are 0.98 to 0.99
+correlated with the current model's and sit slightly closer to 50%.
+
+## Phase 3 closed (2026-12-22)
+
+Four trials, none kept. The live model stays at logistic 1.1. Repeated trials on the same seven
+seasons make a lucky pass more likely, so a new trial needs a new reason, not a variation on these.

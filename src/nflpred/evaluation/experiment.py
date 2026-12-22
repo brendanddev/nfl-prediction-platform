@@ -1,4 +1,4 @@
-"""Phase 3 feature trials: one candidate against the current model on 2018-2024."""
+"""Phase 3 trials: one candidate feature or model against the current model on 2018-2024."""
 
 import polars as pl
 
@@ -10,6 +10,7 @@ from nflpred.features.build import FAMILIES, FOOTBALL_COLUMNS, build
 from nflpred.features.injuries import Injuries
 from nflpred.models.baselines import Market
 from nflpred.models.logistic import Logistic
+from nflpred.models.margin import Margin
 
 MIN_SEASONS_BETTER = 5  # of 7, and the overall 95% interval must exclude zero
 
@@ -28,16 +29,27 @@ CANDIDATES = {
     ),
 }
 
+# Trials of a different model on the current inputs.
+MODELS = {"margin": Margin}
+
+
+def _candidate(name: str) -> tuple[list, Logistic | Margin]:
+    """The extra feature families a trial needs, and the model to score."""
+    if name in MODELS:
+        return [], MODELS[name](FOOTBALL_COLUMNS, name="candidate")
+    if name not in CANDIDATES:
+        raise ValueError(f"unknown experiment; choose from {', '.join([*CANDIDATES, *MODELS])}")
+    make_family, swaps, added = CANDIDATES[name]
+    if missing := set(swaps) - set(FOOTBALL_COLUMNS):
+        raise ValueError(f"{sorted(missing)} are not inputs of the current model")
+    columns = [new for c in FOOTBALL_COLUMNS for new in swaps.get(c, [c])] + added
+    return [make_family()], Logistic(columns, name="candidate")
+
 
 def compare(games: pl.DataFrame, plays: pl.DataFrame, name: str) -> dict:
     """Per-season and overall log loss, and whether the candidate meets the keep rule."""
-    make_family, swaps, added = CANDIDATES[name]
-    missing = set(swaps) - set(FOOTBALL_COLUMNS)
-    if missing:
-        raise ValueError(f"{sorted(missing)} are not inputs of the current model")
-    features = build(games, plays, [*FAMILIES, make_family()])
-    columns = [new for c in FOOTBALL_COLUMNS for new in swaps.get(c, [c])] + added
-    candidate = Logistic(columns, name="candidate")
+    extra, candidate = _candidate(name)
+    features = build(games, plays, [*FAMILIES, *extra])
     results = walkforward.run(features, [Market(), Logistic(), candidate], BACKTEST_SEASONS)
     results = results.filter((pl.col("result") != 0) & pl.col("p_market").is_not_nan())
 

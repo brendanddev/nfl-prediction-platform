@@ -7,6 +7,7 @@ from nflpred.features import opponent, qb_rating
 from nflpred.features.build import FAMILIES, FOOTBALL_COLUMNS, build
 from nflpred.models.elo import Elo
 from nflpred.models.logistic import Logistic
+from nflpred.models.margin import Margin
 
 CUT = (pl.col("season") == 2018) & (pl.col("week") >= 4)
 KEYS = ["game_id", *FOOTBALL_COLUMNS]
@@ -52,7 +53,7 @@ def test_past_results_do_change_later_features(league):
     assert not before.filter(later).select(KEYS).equals(after.filter(later).select(KEYS))
 
 
-@pytest.mark.parametrize("model", [Logistic, Elo])
+@pytest.mark.parametrize("model", [Logistic, Margin, Elo])
 def test_future_results_do_not_change_earlier_predictions(league, model):
     a = walkforward.run(build(*league), [model()], [2018])
     b = walkforward.run(build(*scrambled(*league)), [model()], [2018])
