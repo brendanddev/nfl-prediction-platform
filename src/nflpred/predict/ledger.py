@@ -36,6 +36,8 @@ def read(name: str, folder: Path | None = None) -> list[dict]:
 
 
 def append(name: str, rows: list[dict], folder: Path | None = None) -> None:
+    if not rows:
+        return
     folder = folder or PREDICTIONS
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / name).open("a") as f:
