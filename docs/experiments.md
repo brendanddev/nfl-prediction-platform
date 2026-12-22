@@ -9,6 +9,7 @@ overall change is below zero.
 |---|---|---|---|---|---|
 | 2026-12-22 | Opponent-adjusted EPA (ridge) | +0.0004 | -0.0017 to +0.0024 | 4 of 7 | Rejected |
 | 2026-12-22 | QB rating with shrinkage (EPA and CPOE) | +0.0008 | -0.0001 to +0.0018 | 1 of 7 | Rejected |
+| 2026-12-22 | Injuries weighted by snap share | -0.0003 | -0.0024 to +0.0019 | 4 of 7 | Rejected |
 
 ## Opponent-adjusted EPA (ridge)
 
@@ -86,3 +87,42 @@ Brier 0.2195 to 0.2199, accuracy 64.75% to 64.70%.
 
 Why it did not help: the new EPA rating is 0.995 correlated with the current one, so the different
 shrinkage barely matters. CPOE gets a weight near zero once EPA is in the model.
+
+## Injuries weighted by snap share
+
+`uv run nflpred experiment injuries`, code in `src/nflpred/features/injuries.py`. Compared with
+model 1.1.
+
+Two inputs were added, home minus away: the share of offence and of defence snaps a team is missing.
+Each listed player counts as chance of missing x prior snap share, summed and divided by 11.
+Quarterbacks are left out. All settings were fixed before scoring, and only this version was tried.
+
+- Chance of missing: Out 1.0, Doubtful 0.99, Questionable 0.30, measured on 2016-2017.
+- Prior snap share: earlier team games only, with an 8-game half-life. Games missed count as zero, so
+  a long absence fades, as it already does in the team ratings.
+- Timing: only rows timestamped before kickoff. Of 18,355 status rows in 2018-2024, 18,341 were used.
+  The rest were after kickoff, replaced by a later row, or for a cancelled game.
+- In 16 games since 2016 at least one team had no confirmed report. Their injury inputs are zero.
+
+| Season | Games | Market | Current | New | Change |
+|---|---|---|---|---|---|
+| 2018 | 265 | 0.6135 | 0.6117 | 0.6132 | +0.0014 |
+| 2019 | 266 | 0.6163 | 0.6513 | 0.6550 | +0.0037 |
+| 2020 | 268 | 0.5900 | 0.6131 | 0.6125 | -0.0006 |
+| 2021 | 284 | 0.6232 | 0.6460 | 0.6461 | +0.0001 |
+| 2022 | 282 | 0.6050 | 0.6281 | 0.6279 | -0.0001 |
+| 2023 | 285 | 0.6270 | 0.6423 | 0.6421 | -0.0002 |
+| 2024 | 285 | 0.5892 | 0.6072 | 0.6013 | -0.0059 |
+| All | 1935 | 0.6092 | 0.6286 | 0.6283 | -0.0003 |
+
+Brier 0.2195 to 0.2194, accuracy 64.75% to 64.60%. The gain comes from 2024: without it, the change is slightly worse than zero. The learned
+weights have the expected sign: missing players lower a team's chances.
+
+Not counted: players on injured reserve (they are not on these reports) and game-day inactives.
+
+If this is ever revisited, 2025 and live use differ from this backtest. Files from 2025 on have no
+timestamps, and nflverse says its source has none. A 2025 test would have to assume that statuses
+came before kickoff, using a file published after the season, in which "Out" is about 40% more
+common than the 2018-2024 average. 2025 reports were not used or scored here. Live, timing can only
+be shown by our own snapshots, and game statuses appear a day or two before kickoff, so an early-week
+prediction would not have them.

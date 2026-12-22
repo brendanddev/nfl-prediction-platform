@@ -9,7 +9,7 @@ import nflreadpy as nfl
 import polars as pl
 from nflreadpy.config import update_config
 
-from nflpred.config import FIRST_SEASON, RAW, SNAPSHOTS
+from nflpred.config import FIRST_SEASON, LAST_TIMESTAMPED_INJURIES, RAW, SNAPSHOTS
 from nflpred.data import starters, validate
 
 update_config(cache_mode="off", verbose=False)  # we keep our own cache with fetch times
@@ -202,3 +202,39 @@ def load_quarterbacks() -> pl.DataFrame:
 
 def load_pbp() -> pl.DataFrame:
     return pl.concat([pl.read_parquet(p) for p in sorted(RAW.glob("pbp_*.parquet"))])
+
+
+def _history(name: str, load, columns: list[str]) -> pl.DataFrame:
+    """Finished seasons with injury timestamps, downloaded once."""
+    path = RAW / f"{name}.parquet"
+    if not path.exists():
+        seasons = range(FIRST_SEASON, LAST_TIMESTAMPED_INJURIES + 1)
+        with ThreadPoolExecutor(3) as pool:
+            frames = list(pool.map(load, seasons))
+        # Column types differ between seasons, so select and cast before joining them up.
+        df = pl.concat(
+            f.select(columns).with_columns(
+                pl.col("season", "week").cast(pl.Int32), pl.col("team").replace(RELOCATED)
+            )
+            for f in frames
+        )
+        df.write_parquet(path)
+        _write_manifest({name: _entry(df, f"nflverse {load.__name__}", None, [])})
+    return pl.read_parquet(path)
+
+
+def load_injury_history() -> pl.DataFrame:
+    columns = ["season", "week", "team", "gsis_id", "position", "report_status", "date_modified"]
+    return _history("injury_history", nfl.load_injuries, columns)
+
+
+def load_snap_history() -> pl.DataFrame:
+    """Snap shares per player and game, with gsis_id added."""
+    columns = ["game_id", "season", "week", "team", "pfr_player_id", "offense_pct", "defense_pct"]
+    snaps = _history("snap_history", nfl.load_snap_counts, columns)
+    path = RAW / "player_ids.parquet"
+    if not path.exists():
+        ids = nfl.load_players().select("pfr_id", "gsis_id").drop_nulls()
+        ids.unique("pfr_id", keep="first", maintain_order=True).write_parquet(path)
+    ids = pl.read_parquet(path)
+    return snaps.join(ids, left_on="pfr_player_id", right_on="pfr_id", how="left")
