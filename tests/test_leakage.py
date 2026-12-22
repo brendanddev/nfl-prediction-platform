@@ -3,7 +3,7 @@ import pytest
 from polars.testing import assert_frame_equal
 
 from nflpred.evaluation import walkforward
-from nflpred.features import opponent
+from nflpred.features import opponent, qb_rating
 from nflpred.features.build import FAMILIES, FOOTBALL_COLUMNS, build
 from nflpred.models.elo import Elo
 from nflpred.models.logistic import Logistic
@@ -22,7 +22,7 @@ def scrambled(games, plays):
     )
     plays = plays.with_columns(
         pl.when(CUT).then(5 - 2 * pl.col(c)).otherwise(c).alias(c)
-        for c in ("epa", "qb_epa", "success")
+        for c in ("epa", "qb_epa", "success", "cpoe")
     )
     return games, plays
 
@@ -33,7 +33,11 @@ def up_to_cut(df):
 
 
 def test_future_results_do_not_change_earlier_features(league):
-    every = [*FAMILIES, opponent]  # trial features too, whether or not the model uses them
+    every = [
+        *FAMILIES,
+        opponent,
+        qb_rating,
+    ]  # trial features too, whether or not the model uses them
     before, after = build(*league, every), build(*scrambled(*league), every)
     names = [c for c in before.columns if c not in league[0].columns] + ["game_id"]
     assert_frame_equal(
@@ -57,10 +61,11 @@ def test_future_results_do_not_change_earlier_predictions(league, model):
     assert a.height == 12
 
 
-def test_past_results_do_change_opponent_features(league):
-    before, after = (build(*x, [opponent]) for x in (league, scrambled(*league)))
+@pytest.mark.parametrize("family", [opponent, qb_rating])
+def test_past_results_do_change_trial_features(league, family):
+    before, after = (build(*x, [family]) for x in (league, scrambled(*league)))
     later = (pl.col("season") == 2018) & (pl.col("week") > 4)
-    cols = ["game_id", *opponent.COLUMNS]
+    cols = ["game_id", *family.COLUMNS]
     assert not before.filter(later).select(cols).equals(after.filter(later).select(cols))
 
 

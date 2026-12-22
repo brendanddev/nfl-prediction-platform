@@ -47,6 +47,8 @@ def league() -> tuple[pl.DataFrame, pl.DataFrame]:
                             "posteam": off, "defteam": dfn, "epa": epa, "qb_epa": epa,
                             "success": float(epa > 0), "pass": float(is_pass),
                             "rush": float(1 - is_pass), "qb_dropback": float(is_pass),
-                            "two_point_attempt": 0.0, "id": f"00-{off}0" if is_pass else None,
+                            "two_point_attempt": 0.0,
+                            "cpoe": 20 * epa if is_pass else None,
+                            "id": f"00-{off}0" if is_pass else None,
                         })  # fmt: skip
     return pl.DataFrame(games), pl.DataFrame(plays)

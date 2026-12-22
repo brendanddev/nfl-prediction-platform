@@ -8,6 +8,7 @@ overall change is below zero.
 | Date | Experiment | Overall change | 95% interval | Seasons better | Decision |
 |---|---|---|---|---|---|
 | 2026-12-22 | Opponent-adjusted EPA (ridge) | +0.0004 | -0.0017 to +0.0024 | 4 of 7 | Rejected |
+| 2026-12-22 | QB rating with shrinkage (EPA and CPOE) | +0.0008 | -0.0001 to +0.0018 | 1 of 7 | Rejected |
 
 ## Opponent-adjusted EPA (ridge)
 
@@ -58,3 +59,30 @@ Log loss by season: 2022 0.6262 to 0.6281, 2023 0.6424 to 0.6423, 2024 0.6070 to
 seasons, Elo and the market do not change.
 
 As before, the backtest assumes the starter was known before kickoff.
+
+## QB rating with shrinkage (EPA and CPOE)
+
+`uv run nflpred experiment qb-rating`, code in `src/nflpred/features/qb_rating.py`. Compared with
+model 1.1, so starters are corrected.
+
+The starter's EPA rating (`qb_epa_diff`) was replaced by two: EPA per dropback and CPOE (completion
+percentage over expected), each shrunk toward the level of low-volume quarterbacks. The shrinkage
+was measured on 2015-2017 only, before any scoring: 260 dropbacks toward -0.12 EPA, and 285 throws
+toward -1.8 CPOE. The current model uses 150 toward -0.10. Recency and all other inputs were left
+alone, and only this one version was tried.
+
+| Season | Games | Market | Current | New | Change |
+|---|---|---|---|---|---|
+| 2018 | 265 | 0.6135 | 0.6117 | 0.6140 | +0.0023 |
+| 2019 | 266 | 0.6163 | 0.6513 | 0.6545 | +0.0031 |
+| 2020 | 268 | 0.5900 | 0.6131 | 0.6116 | -0.0015 |
+| 2021 | 284 | 0.6232 | 0.6460 | 0.6465 | +0.0005 |
+| 2022 | 282 | 0.6050 | 0.6281 | 0.6290 | +0.0009 |
+| 2023 | 285 | 0.6270 | 0.6423 | 0.6423 | +0.0001 |
+| 2024 | 285 | 0.5892 | 0.6072 | 0.6077 | +0.0005 |
+| All | 1935 | 0.6092 | 0.6286 | 0.6294 | +0.0008 |
+
+Brier 0.2195 to 0.2199, accuracy 64.75% to 64.70%.
+
+Why it did not help: the new EPA rating is 0.995 correlated with the current one, so the different
+shrinkage barely matters. CPOE gets a weight near zero once EPA is in the model.

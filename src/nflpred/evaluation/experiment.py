@@ -4,19 +4,20 @@ import polars as pl
 
 from nflpred.config import BACKTEST_SEASONS
 from nflpred.evaluation import metrics, walkforward
-from nflpred.features import opponent
+from nflpred.features import opponent, qb_rating
 from nflpred.features.build import FAMILIES, FOOTBALL_COLUMNS, build
 from nflpred.models.baselines import Market
 from nflpred.models.logistic import Logistic
 
 MIN_SEASONS_BETTER = 5  # of 7, and the overall 95% interval must exclude zero
 
-# name -> (extra feature family, {current input: replacement})
+# name -> (extra feature family, {current input: its replacements})
 CANDIDATES = {
     "opponent-epa": (
         opponent,
-        {c.removeprefix("adj_"): c for c in opponent.COLUMNS},
+        {c.removeprefix("adj_"): [c] for c in opponent.COLUMNS},
     ),
+    "qb-rating": (qb_rating, {"qb_epa_diff": qb_rating.COLUMNS}),
 }
 
 
@@ -27,7 +28,8 @@ def compare(games: pl.DataFrame, plays: pl.DataFrame, name: str) -> dict:
     if missing:
         raise ValueError(f"{sorted(missing)} are not inputs of the current model")
     features = build(games, plays, [*FAMILIES, family])
-    candidate = Logistic([swaps.get(c, c) for c in FOOTBALL_COLUMNS], name="candidate")
+    columns = [new for c in FOOTBALL_COLUMNS for new in swaps.get(c, [c])]
+    candidate = Logistic(columns, name="candidate")
     results = walkforward.run(features, [Market(), Logistic(), candidate], BACKTEST_SEASONS)
     results = results.filter((pl.col("result") != 0) & pl.col("p_market").is_not_nan())
 
