@@ -1,10 +1,13 @@
-"""Command line: ingest, features, backtest, predict, override-qb, grade."""
+"""Command line: ingest, features, backtest, predict, override-qb, grade, dashboard."""
 
 import argparse
+import subprocess
+import sys
+from pathlib import Path
 
 import polars as pl
 
-from nflpred.config import BACKTEST_SEASONS, HOLDOUT_SEASON, PROCESSED
+from nflpred.config import BACKTEST_SEASONS, HOLDOUT_SEASON, PROCESSED, ROOT
 from nflpred.data import nflverse
 
 
@@ -79,7 +82,7 @@ def cmd_predict(args: argparse.Namespace) -> None:
 
     entries = nflverse.ingest()  # always refresh, so the line and kickoff are current
     rows, added, warnings = predict(
-        nflverse.load_games(), nflverse.load_pbp(), entries["schedules"]["fetched_at"]
+        nflverse.load_games(), nflverse.load_pbp(), entries["schedules"]
     )
     for w in warnings:
         print(f"warning: {w}")
@@ -126,6 +129,11 @@ def cmd_grade(args: argparse.Namespace) -> None:
             print(f"  {who:<7} log loss {ll:.4f}  brier {br:.4f}  accuracy {acc:.1%}")
 
 
+def cmd_dashboard(args: argparse.Namespace) -> None:
+    app = Path(__file__).parent / "dashboard" / "app.py"
+    subprocess.run([sys.executable, "-m", "streamlit", "run", str(app)], cwd=ROOT)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="nflpred", description=__doc__)
     sub = parser.add_subparsers(required=True)
@@ -149,6 +157,7 @@ def main() -> None:
     p.add_argument("qb", help="name or gsis id")
     p.add_argument("--note", default="", help="why, or where you read it")
     command("grade", cmd_grade, "grade finished games")
+    command("dashboard", cmd_dashboard, "open the dashboard in a browser")
 
     args = parser.parse_args()
     try:

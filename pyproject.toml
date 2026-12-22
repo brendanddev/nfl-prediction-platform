@@ -5,10 +5,12 @@ description = "Local NFL game prediction platform"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "altair>=6.4.0",
     "nflreadpy>=0.2.0",
     "numpy>=2.4.6",
     "polars>=2.2.0",
     "scikit-learn>=1.9.1",
+    "streamlit>=1.69.0",
 ]
 
 [project.scripts]

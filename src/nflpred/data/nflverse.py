@@ -2,13 +2,14 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 
 import nflreadpy as nfl
 import polars as pl
 from nflreadpy.config import update_config
 
-from nflpred.config import FIRST_SEASON, RAW
+from nflpred.config import FIRST_SEASON, RAW, SNAPSHOTS
 from nflpred.data import validate
 
 update_config(cache_mode="off", verbose=False)  # we keep our own cache with fetch times
@@ -35,16 +36,43 @@ def read_manifest() -> dict:
     return json.loads(path.read_text()) if path.exists() else {}
 
 
-def _entry(df: pl.DataFrame, origin: str, warnings: list[str]) -> dict:
+def published_at(df: pl.DataFrame) -> str | None:
+    """When nflverse published the file, from its own metadata. Read before any filter()."""
+    stamp = nfl.get_metadata(df).get("nflverse_timestamp", "")
+    text, _, zone = stamp.rpartition(" ")
+    hours = {"EST": -5, "EDT": -4, "UTC": 0}.get(zone)
+    if hours is None:
+        return None
+    local = datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
+    return local.replace(tzinfo=timezone(timedelta(hours=hours))).astimezone(UTC).isoformat()
+
+
+def _entry(df: pl.DataFrame, origin: str, published: str | None, warnings: list[str]) -> dict:
     last = df.select("season", "week").unique().sort("season", "week").tail(1)
     return {
         "origin": origin,
+        "published_at": published,
         "fetched_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "rows": df.height,
         "latest_season": last["season"][0],
         "latest_week": last["week"][0],
         "warnings": warnings,
     }
+
+
+def save_snapshot(df: pl.DataFrame, name: str, folder: Path = SNAPSHOTS) -> Path | None:
+    """Keep a dated copy of a file whose history nflverse does not publish.
+
+    Never overwrites. Returns None, saving nothing, if the newest copy has the same content.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    newest = max(folder.glob(f"{name}_*.parquet"), default=None)
+    if newest and pl.read_parquet(newest).equals(df):
+        return None
+    path = folder / f"{name}_{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.parquet"
+    with path.open("xb") as f:  # x: fail if it exists
+        df.write_parquet(f)
+    return path
 
 
 def normalise_schedules(df: pl.DataFrame) -> pl.DataFrame:
@@ -64,9 +92,12 @@ def ingest(force: bool = False) -> dict:
     RAW.mkdir(parents=True, exist_ok=True)
     entries = {}
 
-    games = normalise_schedules(nfl.load_schedules().filter(pl.col("season") >= FIRST_SEASON))
+    raw = nfl.load_schedules()
+    games = normalise_schedules(raw.filter(pl.col("season") >= FIRST_SEASON))
     games.write_parquet(RAW / "schedules.parquet")
-    entries["schedules"] = _entry(games, "nflverse load_schedules", validate.schedules(games))
+    entries["schedules"] = _entry(
+        games, "nflverse load_schedules", published_at(raw), validate.schedules(games)
+    )
 
     current = games["season"].max()
     wanted = [
@@ -74,24 +105,27 @@ def ingest(force: bool = False) -> dict:
         if force or s == current or not (RAW / f"pbp_{s}.parquet").exists()
     ]  # fmt: skip
 
-    def fetch(season: int) -> tuple[int, pl.DataFrame]:
-        df = nfl.load_pbp(season).select(PBP_COLUMNS)
+    def fetch(season: int) -> tuple[int, pl.DataFrame, str | None]:
+        full = nfl.load_pbp(season)
+        df = full.select(PBP_COLUMNS)
         df.write_parquet(RAW / f"pbp_{season}.parquet")
-        return season, df
+        return season, df, published_at(full)
 
     with ThreadPoolExecutor(3) as pool:
-        for season, df in pool.map(fetch, wanted):
+        for season, df, published in pool.map(fetch, wanted):
             entries[f"pbp_{season}"] = _entry(
-                df, "nflverse load_pbp", validate.pbp(df, games.filter(season=season))
+                df,
+                "nflverse load_pbp",
+                published,
+                validate.pbp(df, games.filter(season=season)),
             )
 
     # Current injury files carry no modification time, so keep what we saw and when.
     injuries = nfl.load_injuries(current)
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    snapshots = RAW / "snapshots"
-    snapshots.mkdir(exist_ok=True)
-    injuries.write_parquet(snapshots / f"injuries_{current}_{stamp}.parquet")
-    entries["injuries"] = _entry(injuries, "nflverse load_injuries (timestamped snapshot)", [])
+    save_snapshot(injuries, f"injuries_{current}")
+    entries["injuries"] = _entry(
+        injuries, "nflverse load_injuries (kept in data/snapshots)", published_at(injuries), []
+    )
 
     _write_manifest(entries)
     return entries

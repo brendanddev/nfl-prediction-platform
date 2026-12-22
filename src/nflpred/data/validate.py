@@ -12,6 +12,16 @@ def schedules(games: pl.DataFrame) -> list[str]:
         n = done[col].null_count()
         if n:
             out.append(f"{n} completed game(s) missing {col}")
+    # nflverse has had flipped spreads before. We price the market from moneylines, not spreads.
+    home_line = pl.col("home_moneyline") - pl.col("away_moneyline")  # negative: home favoured
+    flipped = games.filter(
+        (pl.col("spread_line").abs() >= 1.5) & (pl.col("spread_line") * home_line > 0)
+    )
+    if flipped.height:
+        ids = flipped["game_id"].to_list()
+        out.append(
+            f"{len(ids)} game(s) where spread and moneyline favour different teams: {ids[:5]}"
+        )
     # Features treat weeks as ordered in time, so a week must not start before the last one ends.
     weeks = (
         games.group_by("season", "week")

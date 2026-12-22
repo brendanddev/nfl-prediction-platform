@@ -5,6 +5,7 @@ import pytest
 
 from nflpred.predict import ledger, weekly
 
+SCHEDULE = {"published_at": "2018-10-31T23:50:00+00:00", "fetched_at": "2018-11-01T00:00:00+00:00"}
 BEFORE_WEEK_9 = datetime(2018, 11, 1, tzinfo=UTC)  # week 9 kicks off on November 3
 
 
@@ -13,6 +14,7 @@ def clock(monkeypatch, tmp_path):
     """A settable clock, with the ledger in a temporary folder."""
     state = {"now": BEFORE_WEEK_9}
     monkeypatch.setattr(ledger, "PREDICTIONS", tmp_path)
+    monkeypatch.setattr(weekly, "PROCESSED", tmp_path / "processed")
     monkeypatch.setattr(ledger, "utcnow", lambda: state["now"])
     return state
 
@@ -26,7 +28,7 @@ def finish(games, result):
 
 
 def test_predicts_only_the_next_week_with_required_fields(league, clock):
-    rows, added, _ = weekly.predict(*league, "t")
+    rows, added, _ = weekly.predict(*league, SCHEDULE)
     assert len(added) == len(rows) == 6  # three games, two models
     assert {r["week"] for r in added} == {9}
     for field in ("game_id", "model_version", "p_home", "p_market", "made_at", "home_moneyline"):
@@ -35,17 +37,17 @@ def test_predicts_only_the_next_week_with_required_fields(league, clock):
 
 def test_unchanged_rerun_adds_nothing_and_a_changed_line_adds_rows(league, clock):
     games, plays = league
-    weekly.predict(games, plays, "t")
+    weekly.predict(games, plays, SCHEDULE)
     original = (ledger.PREDICTIONS / ledger.LEDGER).read_text()
-    assert weekly.predict(games, plays, "t")[1] == []
+    assert weekly.predict(games, plays, SCHEDULE)[1] == []
     moved = games.with_columns(home_moneyline=pl.lit(-300), away_moneyline=pl.lit(250))
-    assert len(weekly.predict(moved, plays, "t")[1]) == 6
+    assert len(weekly.predict(moved, plays, SCHEDULE)[1]) == 6
     assert (ledger.PREDICTIONS / ledger.LEDGER).read_text().startswith(original)
 
 
 def test_nothing_can_be_added_after_kickoff(league, clock):
     games, plays = league
-    rows, _, _ = weekly.predict(games, plays, "t")
+    rows, _, _ = weekly.predict(games, plays, SCHEDULE)
     contents = (ledger.PREDICTIONS / ledger.LEDGER).read_text()
     kickoff = datetime.fromisoformat(rows[0]["kickoff"])
     for late in (kickoff, kickoff + timedelta(hours=1)):
@@ -69,7 +71,7 @@ def test_the_last_prediction_before_the_actual_kickoff_counts(clock):
 
 def test_grading_scores_once(league, clock):
     games, plays = league
-    rows, _, _ = weekly.predict(games, plays, "t")
+    rows, _, _ = weekly.predict(games, plays, SCHEDULE)
     assert weekly.grade(games) == []
     clock["now"] += timedelta(days=5)
     done = finish(games, 7)
@@ -84,7 +86,7 @@ def test_grading_scores_once(league, clock):
 
 def test_ties_are_recorded_but_not_scored(league, clock):
     games, plays = league
-    weekly.predict(games, plays, "t")
+    weekly.predict(games, plays, SCHEDULE)
     clock["now"] += timedelta(days=5)
     grades = weekly.grade(finish(games, 0))
     assert {g["outcome"] for g in grades} == {"tie"}
@@ -101,7 +103,7 @@ def test_quarterback_sources(league, clock):
         for c in ("home_qb_id", "home_qb_name", "away_qb_id", "away_qb_name")
     )
     weekly.override_quarterback(blank, home, f"00-{home}1", "coach said so")
-    row = next(r for r in weekly.predict(blank, plays, "t")[0] if r["game_id"] == gid)
+    row = next(r for r in weekly.predict(blank, plays, SCHEDULE)[0] if r["game_id"] == gid)
     assert (row["home_qb_id"], row["home_qb_source"]) == (f"00-{home}1", "override")
     assert row["away_qb_source"] == "last_starter"
     assert row["away_qb_id"].startswith(f"00-{away}")

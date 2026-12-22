@@ -6,7 +6,7 @@ from datetime import datetime
 import numpy as np
 import polars as pl
 
-from nflpred.config import ROOT
+from nflpred.config import PROCESSED, ROOT
 from nflpred.data.validate import missing_pbp
 from nflpred.evaluation.metrics import log_losses
 from nflpred.features.build import FOOTBALL_COLUMNS, build
@@ -83,9 +83,12 @@ def _commit() -> str:
 
 
 def predict(
-    games: pl.DataFrame, plays: pl.DataFrame, schedule_fetched_at: str
+    games: pl.DataFrame, plays: pl.DataFrame, schedule: dict
 ) -> tuple[list[dict], list[dict], list[str]]:
-    """Predict the upcoming week into the ledger. Returns (all rows, rows added, warnings)."""
+    """Predict the upcoming week into the ledger. Returns (all rows, rows added, warnings).
+
+    `schedule` is the manifest entry of the schedules file, which dates the betting lines.
+    """
     week = upcoming(games, ledger.utcnow())
     if week.is_empty():
         return [], [], ["no upcoming games in the schedule"]
@@ -102,6 +105,8 @@ def predict(
 
     filled, sources = resolve_quarterbacks(games, week, ledger.read(ledger.QB_OVERRIDES))
     features = build(filled, plays)
+    PROCESSED.mkdir(parents=True, exist_ok=True)
+    features.write_parquet(PROCESSED / "features.parquet")
     train = features.filter(pl.col("result").is_not_null())
     test = features.filter(pl.col("game_id").is_in(week["game_id"].to_list())).with_columns(
         market_probability().alias("p_market")
@@ -130,7 +135,8 @@ def predict(
                 "home_moneyline": g["home_moneyline"],
                 "away_moneyline": g["away_moneyline"],
                 "spread_line": g["spread_line"],
-                "line_fetched_at": schedule_fetched_at,
+                "line_published_at": schedule["published_at"],
+                "line_fetched_at": schedule["fetched_at"],
                 "games_missing_pbp": len(missing),
             }
             for side in ("home", "away"):
