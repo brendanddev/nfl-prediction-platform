@@ -41,7 +41,7 @@ def saved(league, monkeypatch, tmp_path):
     walkforward.run(build(games, plays), models, [2018]).write_parquet(
         tmp_path / "backtest.parquet"
     )
-    weekly.predict(games, plays, manifest(tmp_path, PUBLISHED))
+    weekly.predict(games, plays, manifest(tmp_path, PUBLISHED), nflverse.load_quarterbacks())
     return tmp_path
 
 
@@ -77,6 +77,19 @@ def test_line_is_dated_by_the_newest_file_that_still_has_it(saved, league):
     assert line["moved_to"] == pytest.approx(0.8 / (0.8 + 100 / 420))
     # After kickoff the prediction is final, so there is nothing to update.
     assert views.this_week(NOW + timedelta(days=9))[0]["line"]["moved_to"] is None
+
+
+def test_id_stored_as_a_name_is_displayed_as_the_name(saved):
+    path = saved / ledger.LEDGER
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    for r in rows:
+        r["home_qb_name"] = r["home_qb_id"] = "00-R1"
+    stored = "".join(json.dumps(r) + "\n" for r in rows)
+    path.write_text(stored)
+    pl.DataFrame({"gsis_id": ["00-R1"], "display_name": ["Real Name"], "latest_team": ["AAA"],
+                  "last_season": [2018]}).write_parquet(saved / "quarterbacks.parquet")  # fmt: skip
+    assert {g["home_qb_name"] for g in views.this_week(NOW)} == {"Real Name"}
+    assert path.read_text() == stored
 
 
 def test_unrecorded_publish_time_is_not_replaced_by_the_fetch_time():

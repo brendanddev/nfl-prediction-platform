@@ -1,5 +1,6 @@
 """Weekly run: predict the upcoming week, and grade finished games."""
 
+import re
 import subprocess
 from datetime import datetime
 
@@ -16,9 +17,9 @@ from nflpred.models.logistic import Logistic
 from nflpred.predict import ledger
 
 
-def known_quarterbacks(games: pl.DataFrame) -> dict[str, str]:
-    """Every listed starter since 2015, id -> name."""
-    return dict(
+def known_quarterbacks(games: pl.DataFrame, roster: pl.DataFrame) -> dict[str, str]:
+    """id -> name for every rostered quarterback and listed starter since 2015."""
+    return dict(roster.select("gsis_id", "display_name").iter_rows()) | dict(
         pl.concat(
             games.select(pl.col(f"{s}_qb_id").alias("id"), pl.col(f"{s}_qb_name").alias("name"))
             for s in ("home", "away")
@@ -36,13 +37,12 @@ def upcoming(games: pl.DataFrame, now: datetime) -> pl.DataFrame:
 
 
 def resolve_quarterbacks(
-    games: pl.DataFrame, week: pl.DataFrame, overrides: list[dict]
+    games: pl.DataFrame, week: pl.DataFrame, overrides: list[dict], names: dict[str, str]
 ) -> tuple[pl.DataFrame, dict[tuple[str, str], str]]:
     """Fill starters for `week`: manual override, else schedule, else the team's last starter.
 
     Returns the games with starters filled in, and where each (game_id, side) came from.
     """
-    names = known_quarterbacks(games)
     manual = {(o["game_id"], o["team"]): o for o in overrides}  # the latest one wins
     played = games.filter(pl.col("result").is_not_null()).sort("season", "week")
     last = {}
@@ -58,7 +58,8 @@ def resolve_quarterbacks(
             team, qb, name = g[f"{side}_team"], g[f"{side}_qb_id"], g[f"{side}_qb_name"]
             source = "schedule"
             if o := manual.get((g["game_id"], team)):
-                qb, name, source = o["qb_id"], o["qb_name"], "override"
+                qb, source = o["qb_id"], "override"
+                name = names.get(qb, o["qb_name"])
             elif qb is None:
                 qb, source = last.get(team), "last_starter"
                 name = names.get(qb)
@@ -83,7 +84,7 @@ def _commit() -> str:
 
 
 def predict(
-    games: pl.DataFrame, plays: pl.DataFrame, schedule: dict
+    games: pl.DataFrame, plays: pl.DataFrame, schedule: dict, roster: pl.DataFrame
 ) -> tuple[list[dict], list[dict], list[str]]:
     """Predict the upcoming week into the ledger. Returns (all rows, rows added, warnings).
 
@@ -103,7 +104,9 @@ def predict(
     if earlier.height:
         warnings.append(f"{earlier.height} earlier game(s) this season have no result yet")
 
-    filled, sources = resolve_quarterbacks(games, week, ledger.read(ledger.QB_OVERRIDES))
+    filled, sources = resolve_quarterbacks(
+        games, week, ledger.read(ledger.QB_OVERRIDES), known_quarterbacks(games, roster)
+    )
     features = build(filled, plays)
     PROCESSED.mkdir(parents=True, exist_ok=True)
     features.write_parquet(PROCESSED / "features.parquet")
@@ -150,7 +153,32 @@ def predict(
     return rows, ledger.add_predictions(rows), warnings
 
 
-def override_quarterback(games: pl.DataFrame, team: str, qb: str, note: str) -> dict:
+def _plain(name: str) -> str:
+    """Lower case, without punctuation or a suffix, so "J.J. McCarthy" matches "jj mccarthy"."""
+    words = re.sub(r"[^a-z ]", "", name.lower().replace("-", " ")).split()
+    return " ".join(w for w in words if w not in {"jr", "sr", "ii", "iii", "iv"})
+
+
+def find_quarterback(qb: str, team: str, names: dict[str, str], roster: pl.DataFrame) -> str:
+    """The gsis id for a name or id. A shared name goes to the one last on this team."""
+    if qb.startswith("00-"):
+        return qb
+    matches = [i for i, name in names.items() if _plain(name) == _plain(qb)]
+    on_team = set(roster.filter(latest_team=team)["gsis_id"])
+    if len(matches) > 1:
+        matches = [i for i in matches if i in on_team] or matches
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        raise ValueError(f"{qb!r} matches several players, pass one of these ids: {matches}")
+    recent = roster.filter(latest_team=team, last_season=roster["last_season"].max())
+    options = ", ".join(sorted(recent["display_name"])) or "none; run ingest"
+    raise ValueError(f"no quarterback named {qb!r}. {team} quarterbacks: {options}")
+
+
+def override_quarterback(
+    games: pl.DataFrame, roster: pl.DataFrame, team: str, qb: str, note: str
+) -> dict:
     """Record a manual starter for a team's upcoming game. `qb` is a name or a gsis id."""
     now = ledger.utcnow()
     game = upcoming(games, now).filter(
@@ -158,20 +186,14 @@ def override_quarterback(games: pl.DataFrame, team: str, qb: str, note: str) -> 
     )
     if game.is_empty():
         raise ValueError(f"{team} has no game left to play in the upcoming week")
-    names = known_quarterbacks(games)
-    matches = {i: n for i, n in names.items() if qb == i or qb.lower() == n.lower()}
-    if not matches and qb.startswith("00-"):
-        matches = {qb: qb}  # someone who has never started
-    if len(matches) != 1:
-        found = f"matches {matches}" if matches else "has never been a listed starter"
-        raise ValueError(f"{qb!r} {found}; pass the gsis id (00-00xxxxx)")
-    ((qb_id, name),) = matches.items()
+    names = known_quarterbacks(games, roster)
+    qb_id = find_quarterback(qb, team, names, roster)
     row = {
         "recorded_at": now.isoformat(),
         "game_id": game["game_id"][0],
         "team": team,
         "qb_id": qb_id,
-        "qb_name": name,
+        "qb_name": names.get(qb_id, qb_id),
         "note": note,
     }
     ledger.append(ledger.QB_OVERRIDES, [row])

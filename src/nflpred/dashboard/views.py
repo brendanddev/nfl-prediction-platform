@@ -6,7 +6,7 @@ import numpy as np
 import polars as pl
 
 from nflpred.config import GAP_FLAG, PROCESSED, RAW
-from nflpred.data.nflverse import read_manifest
+from nflpred.data.nflverse import load_quarterbacks, read_manifest
 from nflpred.evaluation import metrics
 from nflpred.features.strength import METRICS
 from nflpred.models.baselines import market_probability
@@ -100,6 +100,7 @@ def this_week(now: datetime) -> list[dict]:
     }
     published = read_manifest().get("schedules", {}).get("published_at")
     grades = {g["prediction_id"]: g for g in ledger.read(ledger.GRADES)}
+    names = dict(load_quarterbacks().select("gsis_id", "display_name").iter_rows())
     chosen = {(r["game_id"], r["model"]): r for r in ledger.official(rows, kickoffs)}
     out = []
     for (game_id, model), r in chosen.items():
@@ -110,6 +111,9 @@ def this_week(now: datetime) -> list[dict]:
         elo = chosen.get((game_id, "elo"))
         out.append({
             **r,
+            # Early overrides stored an id where the name belongs. Ledger rows are never edited.
+            **{f"{s}_qb_name": names.get(r[f"{s}_qb_id"], r[f"{s}_qb_name"])
+               for s in ("home", "away") if r[f"{s}_qb_name"] == r[f"{s}_qb_id"]},
             "kickoff_time": kickoffs[game_id],
             "locked": locked,
             "gap": gap,

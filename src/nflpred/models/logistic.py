@@ -11,8 +11,10 @@ FIRST_TRAINING_SEASON = 2016  # 2015 has no prior season behind its ratings
 
 
 class Logistic:
-    name, version, track = "logistic", "1", "football_only"
-    columns = FOOTBALL_COLUMNS
+    version, track = "1", "football_only"
+
+    def __init__(self, columns: list[str] = FOOTBALL_COLUMNS, name: str = "logistic"):
+        self.columns, self.name = columns, name
 
     def fit(self, games: pl.DataFrame) -> "Logistic":
         train = games.filter(

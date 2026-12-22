@@ -3,7 +3,8 @@ import pytest
 from polars.testing import assert_frame_equal
 
 from nflpred.evaluation import walkforward
-from nflpred.features.build import FOOTBALL_COLUMNS, build
+from nflpred.features import opponent
+from nflpred.features.build import FAMILIES, FOOTBALL_COLUMNS, build
 from nflpred.models.elo import Elo
 from nflpred.models.logistic import Logistic
 
@@ -32,7 +33,8 @@ def up_to_cut(df):
 
 
 def test_future_results_do_not_change_earlier_features(league):
-    before, after = build(*league), build(*scrambled(*league))
+    every = [*FAMILIES, opponent]  # trial features too, whether or not the model uses them
+    before, after = build(*league, every), build(*scrambled(*league), every)
     names = [c for c in before.columns if c not in league[0].columns] + ["game_id"]
     assert_frame_equal(
         up_to_cut(before).select(names), up_to_cut(after).select(names), check_exact=True
@@ -50,9 +52,16 @@ def test_past_results_do_change_later_features(league):
 def test_future_results_do_not_change_earlier_predictions(league, model):
     a = walkforward.run(build(*league), [model()], [2018])
     b = walkforward.run(build(*scrambled(*league)), [model()], [2018])
-    a, b = (up_to_cut(x).select("game_id", f"p_{model.name}") for x in (a, b))
+    a, b = (up_to_cut(x).select("game_id", f"p_{model().name}") for x in (a, b))
     assert_frame_equal(a, b, check_exact=True)
     assert a.height == 12
+
+
+def test_past_results_do_change_opponent_features(league):
+    before, after = (build(*x, [opponent]) for x in (league, scrambled(*league)))
+    later = (pl.col("season") == 2018) & (pl.col("week") > 4)
+    cols = ["game_id", *opponent.COLUMNS]
+    assert not before.filter(later).select(cols).equals(after.filter(later).select(cols))
 
 
 def test_football_only_ignores_the_market(league):

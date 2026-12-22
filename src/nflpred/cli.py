@@ -1,4 +1,5 @@
-"""Command line: ingest, features, backtest, predict, override-qb, grade, dashboard."""
+"""Command line: ingest, features, backtest, predict, override-qb, grade, experiment,
+dashboard."""
 
 import argparse
 import subprocess
@@ -82,7 +83,10 @@ def cmd_predict(args: argparse.Namespace) -> None:
 
     entries = nflverse.ingest()  # always refresh, so the line and kickoff are current
     rows, added, warnings = predict(
-        nflverse.load_games(), nflverse.load_pbp(), entries["schedules"]
+        nflverse.load_games(),
+        nflverse.load_pbp(),
+        entries["schedules"],
+        nflverse.load_quarterbacks(),
     )
     for w in warnings:
         print(f"warning: {w}")
@@ -106,7 +110,9 @@ def cmd_predict(args: argparse.Namespace) -> None:
 def cmd_override_qb(args: argparse.Namespace) -> None:
     from nflpred.predict.weekly import override_quarterback
 
-    row = override_quarterback(nflverse.load_games(), args.team, args.qb, args.note)
+    row = override_quarterback(
+        nflverse.load_games(), nflverse.load_quarterbacks(), args.team.upper(), args.qb, args.note
+    )
     print(f"{row['game_id']}: {row['team']} starter set to {row['qb_name']}. Now run predict.")
 
 
@@ -127,6 +133,26 @@ def cmd_grade(args: argparse.Namespace) -> None:
             ll, br, acc = (sum(g[f"{who}_{k}"] for g in both) / len(both)
                            for k in ("log_loss", "brier", "correct"))  # fmt: skip
             print(f"  {who:<7} log loss {ll:.4f}  brier {br:.4f}  accuracy {acc:.1%}")
+
+
+def cmd_experiment(args: argparse.Namespace) -> None:
+    from nflpred.evaluation.experiment import MIN_SEASONS_BETTER, compare
+
+    r = compare(nflverse.load_games(), nflverse.load_pbp(), args.name)
+    print(f"{args.name} against the current model, walk-forward log loss (lower is better)\n")
+    print(f"{'season':<8}{'games':>6}{'market':>9}{'current':>9}{'new':>9}{'change':>10}")
+    for s in [*r["seasons"], r["overall"]]:
+        print(f"{s['season']:<8}{s['games']:>6}{s['market_log_loss']:>9.4f}"
+              f"{s['logistic_log_loss']:>9.4f}{s['candidate_log_loss']:>9.4f}"
+              f"{s['change']:>+10.4f}")  # fmt: skip
+    low, high = r["interval"]
+    print(f"\nOverall change, 95% interval: [{low:+.4f}, {high:+.4f}]")
+    for k in ("brier", "accuracy"):
+        o = r["overall"]
+        print(f"{k}: current {o[f'logistic_{k}']:.4f}, new {o[f'candidate_{k}']:.4f}")
+    print(f"Better in {r['seasons_better']} of {len(r['seasons'])} seasons. "
+          f"Rule: at least {MIN_SEASONS_BETTER}, and an interval below zero.")  # fmt: skip
+    print("KEEP" if r["keep"] else "REJECT")
 
 
 def cmd_dashboard(args: argparse.Namespace) -> None:
@@ -157,6 +183,8 @@ def main() -> None:
     p.add_argument("qb", help="name or gsis id")
     p.add_argument("--note", default="", help="why, or where you read it")
     command("grade", cmd_grade, "grade finished games")
+    p = command("experiment", cmd_experiment, "try a feature against the current model")
+    p.add_argument("name", help="for example opponent-epa")
     command("dashboard", cmd_dashboard, "open the dashboard in a browser")
 
     args = parser.parse_args()

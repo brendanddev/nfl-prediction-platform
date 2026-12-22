@@ -127,12 +127,30 @@ def ingest(force: bool = False) -> dict:
         injuries, "nflverse load_injuries (kept in data/snapshots)", published_at(injuries), []
     )
 
+    quarterbacks = (
+        nfl.load_players()
+        .filter((pl.col("position") == "QB") & (pl.col("last_season") >= FIRST_SEASON))
+        .select("gsis_id", "display_name", "latest_team", "last_season")
+        .drop_nulls("gsis_id")
+        .with_columns(pl.col("latest_team").replace(RELOCATED))
+    )
+    quarterbacks.write_parquet(RAW / "quarterbacks.parquet")
+
     _write_manifest(entries)
     return entries
 
 
 def load_games() -> pl.DataFrame:
     return pl.read_parquet(RAW / "schedules.parquet")
+
+
+def load_quarterbacks() -> pl.DataFrame:
+    """Every quarterback on a roster since 2015, whether or not he has started."""
+    path = RAW / "quarterbacks.parquet"
+    if path.exists():
+        return pl.read_parquet(path)
+    text = {c: pl.String for c in ("gsis_id", "display_name", "latest_team")}
+    return pl.DataFrame(schema=text | {"last_season": pl.Int32})
 
 
 def load_pbp() -> pl.DataFrame:
